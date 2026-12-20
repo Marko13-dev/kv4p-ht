@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "utils.h"
 #include "dsp/audioResampler.h"
 #include "dsp/halfband.h"
+#include "dsp/txLowFrequencyCompensation.h"
 #include "dsp/voiceEmphasis.h"
 
 bool txStreamConfigured = false;
@@ -107,6 +108,14 @@ FreeDv2400bModulator freeDvTx(onFreeDvTxSamples);
 int16_t freeDvTxScratch[256];
 
 HalfbandInterpolator txBasebandInterpolator;
+// Stock firmware: corners at 150 Hz and 100 Hz decoded best, and a third at
+// 90 Hz on top of those, each with a 20 Hz shelf.
+static constexpr float STOCK_TX_POLES_HZ[] = {150.0f, 100.0f, 90.0f};
+static constexpr float STOCK_TX_SHELF_HZ = 20.0f;
+#define TX_STAGES(poles) (sizeof(poles) / sizeof((poles)[0]))
+TxLowFrequencyCompensation txStockCompensation(
+  STOCK_TX_POLES_HZ, TX_STAGES(STOCK_TX_POLES_HZ), STOCK_TX_SHELF_HZ,
+  BASEBAND_SAMPLE_RATE);
 int16_t txBasebandScratch[2 * BASEBAND_FRAME_SAMPLES];
 
 void initI2STx() {  
@@ -121,6 +130,7 @@ void initI2STx() {
   config.signal_type = PDM;
   out.begin(config);
   txBasebandInterpolator.reset();
+  txStockCompensation.reset();
   txUpsample.begin();
   txVoicePreEmphasisEffect.configure();
   txVoiceEffects.clear();
@@ -192,7 +202,9 @@ void processTxBaseband(const uint8_t *src, size_t len) {
   if (count > BASEBAND_FRAME_SAMPLES) count = BASEBAND_FRAME_SAMPLES;
   txWatchDog.onFrame(millis());
   for (size_t i = 0; i < count; i++) {
-    int16_t s = (int16_t)(src[2 * i] | (src[2 * i + 1] << 8));
+    float y = (float)(int16_t)(src[2 * i] | (src[2 * i + 1] << 8));
+    y = txStockCompensation.process(y);
+    int16_t s = (int16_t)constrain(lroundf(y), -32768L, 32767L);
     txBasebandInterpolator.process(s, &txBasebandScratch[2 * i]);
   }
   out.write((const uint8_t *)txBasebandScratch, 2 * count * sizeof(int16_t));
