@@ -405,22 +405,6 @@ void setup() {
   Serial.println("Use `logcat` or a kv4p decoder to view readable logs.");
   Serial.println("More info: https://github.com/VanceVagell/kv4p-ht/blob/main/microcontroller-src/kv4p_ht_esp32_wroom_32/readme.md");
   Serial.println("==============================");
-  formatDeviceName(deviceName, sizeof(deviceName), hw.rfModuleType);
-  bluetoothStarted = SerialBT.begin(deviceName);
-  if (bluetoothStarted) {
-    protocolBtSession.stream = &SerialBT;
-    protocolBtSession.windowSize = USB_BUFFER_SIZE;
-  } else {
-    Serial.println("Classic Bluetooth init failed");
-  }
-  protocolBleSession.stream = &bleKissStream;
-  protocolBleSession.windowSize = BLE_KISS_WINDOW_SIZE;
-  if (!bleKissStream.begin()) {
-    Serial.println("BLE KISS init failed");
-  } else {
-    Serial.print("BLE KISS advertising as ");
-    Serial.println(deviceName);
-  }
   // Configure watch dog timer (WDT), which will reset the system if it gets stuck somehow.
   esp_task_wdt_init(10, true);  // Reboot if locked up for a bit
   esp_task_wdt_add(NULL);       // Add the current task to WDT watch
@@ -445,6 +429,23 @@ void setup() {
   initRadio((desiredState.flags & HOST_STATE_HIGH_POWER) != 0);
   if (radioModuleStatus == RADIO_MODULE_FOUND) {
     reconcileDesiredState(false);
+  }
+  // The wireless radios start last: while they run the module answers unreliably.
+  formatDeviceName(deviceName, sizeof(deviceName), hw.rfModuleType);
+  bluetoothStarted = SerialBT.begin(deviceName);
+  if (bluetoothStarted) {
+    protocolBtSession.stream = &SerialBT;
+    protocolBtSession.windowSize = USB_BUFFER_SIZE;
+  } else {
+    Serial.println("Classic Bluetooth init failed");
+  }
+  protocolBleSession.stream = &bleKissStream;
+  protocolBleSession.windowSize = BLE_KISS_WINDOW_SIZE;
+  if (!bleKissStream.begin()) {
+    Serial.println("BLE KISS init failed");
+  } else {
+    Serial.print("BLE KISS advertising as ");
+    Serial.println(deviceName);
   }
   sendHello(protocolUsbSession, FIRMWARE_VER, radioModuleStatus, hw.rfModuleType, moduleMinRadioFreq(), moduleMaxRadioFreq(), getFirmwareFeatures(), currentDeviceState(protocolUsbSession.flags), deviceName);
   _LOGI("Setup is finished");
