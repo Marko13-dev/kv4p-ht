@@ -125,6 +125,44 @@ These compile-time options are intended for advanced/development use and are dis
       - Windows PowerShell: `$env:PLATFORMIO_BUILD_FLAGS="-DKV4P_ALLOW_BLE_WITH_USB=1"; pio run -e esp32dev`
    - Other build systems can pass the same `-DKV4P_ALLOW_BLE_WITH_USB=1` compiler flag.
 
+- **Radio module firmware** for OpenRTX (`RF_MODULE_FW`, `KV4P_SA8X8_TX_FREQ_ERROR_PPB`)
+   - The SA818S module can run its factory firmware or [OpenRTX sa8x8-fw](https://github.com/OpenRTX/sa8x8-fw). The ESP32 firmware detects which at boot (`AT+VERSION` answers `sa8x8-fw/...`), so one build serves both. Define `RF_MODULE_FW=RF_MODULE_FW_STOCK` or `RF_MODULE_FW=RF_MODULE_FW_SA8X8` to skip the other.
+   - With sa8x8-fw the ESP32 programs the AT1846S registers (`AT+PEEK`/`AT+POKE`) after switching the module to 115200 baud with `AT+TURBO`. FM keeps the filters and pre-emphasis in the ESP32; baseband (M17) mode uses the AT1846S 4FSK profile, which bypasses all of the module's voice and CTCSS filters. RSSI is the real dBm of the AT1846S.
+   - With the default sa8x8-fw builds the module's H/L pin becomes an output, so the ESP32 leaves it alone and sets the power with `AT+AMP`. The SQ pin is ignored.
+   - The baseband transmit path equalises the module's low frequency cut: with the factory firmware a low frequency boost, with sa8x8-fw one fitted to the measured response (high-pass poles at 30.5, 96 and 136 Hz) plus an allpass run backwards in time that cancels the phase lead left near 30 Hz. The allpass delays the baseband by 43 ms. The fit, the gain and the mic gain in the 4FSK profile are documented in `radioModule.h` and `sa8x8.h`.
+   - sa8x8-fw does not trim the module's transmitter, so it can be several kHz off while the receiver is on frequency (one unit: TX 5.8 kHz low at 446 MHz, too far for a 12.5 kHz receiver to decode M17). The default, `-13756`, is that unit's. For another unit, measure the carrier against a known radio and build with `-DKV4P_SA8X8_TX_FREQ_ERROR_PPB=<error>` (negative when the transmitter is low; `0` turns the trim off), for example through `PLATFORMIO_BUILD_FLAGS`. PTT then retunes the module for TX and back.
+   - With sa8x8-fw a transmission starts with a large offset on the mic input (R3 pulls `MIC_IN` to ground). Bit 11 of AT1846S register 0x58 (undocumented) removes it: the carrier is settled 0.15 s after key-up instead of sitting at the deviation limit for over a second. The bit adds a 30.5 Hz high-pass, which the ESP32's low frequency compensation includes. The app sends 0.5 s of M17 preamble before the stream.
+   - **Flashing the module** is not done by this firmware, see [Flashing sa8x8-fw onto the SA818S](#flashing-sa8x8-fw-onto-the-sa818s). It replaces the factory firmware, which cannot be read back or restored without a copy of it.
+   - **Image for the kv4p HT board:** the kv4p build of sa8x8-fw, `make kv4p_uhf` (or `kv4p_vhf`), builds an image that also answers the factory commands, so the unmodified upstream kv4p firmware can run on it; only then does it switch to the pin configuration the board expects from the factory firmware (H/L input, SQ output). This firmware treats it like any other sa8x8-fw build: it uses the register backend, leaves H/L alone and sets the power with `AT+AMP`. See its README.
+
+### Flashing sa8x8-fw onto the SA818S
+
+The RL78 microcontroller of the module is programmed through its serial bootloader, which needs the module's TOOL0 and NRST pads. The kv4p HT board does not route them, so they have to be wired to a 3.3 V UART once. The sa8x8-fw README shows the pads of the SA868S; look for the same pads on the underside of an SA818S.
+
+**There is no backup.** [rl78flash](https://github.com/msalau/rl78flash) can erase, write and verify but not read, and the RL78 serial bootloader has no read command. A copy of the factory firmware needs a Renesas E1 or E2 Lite debugger on TOOL0, and only works if the firmware does not protect itself against read-out. J-Link does not support the RL78. Try a spare module first, and ask NiceRF whether they supply a factory image.
+
+With an FT232H, whose pins are 3.3 V, and a switching diode (1N4148 or a Schottky) for each of the two lines:
+
+| FT232H (Adafruit breakout) | Module |
+| -------------------------- | ------ |
+| GND                        | GND |
+| RXD (D1)                   | TOOL0 |
+| TXD (D0) through a diode, cathode (the band) at TXD | TOOL0, the same node as RXD |
+| RTS (D2) through a diode, cathode at RTS | NRST |
+
+Leave the module's 3V3 pad open when the module is powered from the kv4p board over USB, and keep the antenna connected or a dummy load on it.
+
+1. Build the image: in sa8x8-fw, `make kv4p_uhf` (`kv4p_vhf` for a VHF module) with an `rl78-elf` toolchain, see its README. This gives `sa8x8-fw-sa818s-uhf-kv4p.s37`.
+2. Build rl78flash: `git clone https://github.com/msalau/rl78flash && cd rl78flash && make`.
+3. Find the port of the FT232H, `/dev/cu.usbserial-*` on macOS.
+4. Check the connection: `rl78flash -m 3 -i -v <port>`. It should report an R5F1026A with 16 kB of code flash.
+5. Flash: `rl78flash -m 3 -a -v <port> sa8x8-fw-sa818s-uhf-kv4p.s37`. This erases, writes, verifies and resets the module.
+6. Power-cycle the module. At 9600 baud, `AT+VERSION` should answer `sa8x8-fw/kv4p`. Flash the ESP32 firmware as usual.
+
+### Checking the RF chain from a PC
+
+`scripts/kv4p_bringup.py` of OpenRTX talks to the radio over USB like the OpenRTX app does. With an sa8x8-fw module and OpenRTX firmware on the ESP32 it reads and writes AT1846S registers (`regs`, `peek`, `poke`; writing the TX bit of register 0x30 is refused), records the received baseband (`rx`, optionally replayed through `m17_replay_tool`) and sends a test tone or a baseband file (`tx`, only with `--transmit`). OpenRTX's `scripts/sdr_fm_demod.py` turns a HackRF recording of the radio's transmission into the same 24 kHz baseband and reports the deviation. Both are described in their headers.
+
 ## Option 2: Arduino IDE
 
 ### Install Arduino IDE

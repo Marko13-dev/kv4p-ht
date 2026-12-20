@@ -6,6 +6,15 @@ The KV4P-HT protocol defines the communication interface between the microcontro
 
 ## Protocol Changelog
 
+### OpenRTX additions (FW: 19, OpenRTX revision 1)
+
+The OpenRTX build of this firmware reports the kv4p version, so the kv4p app accepts it, and adds commands the kv4p app does not use:
+
+* Raw baseband mode for host-side demodulators such as M17: `COMMAND_HOST_BASEBAND_MODE` (`0x20`) switches it, then 16-bit samples at 24 kHz go in both directions as `COMMAND_RX_BASEBAND` (`0x20`) and `COMMAND_HOST_TX_BASEBAND` (`0x21`) instead of ADPCM audio. Only over USB; announced by `FEATURE_HAS_BASEBAND`.
+* `COMMAND_HOST_SET_BAUD` (`0x22`) switches the USB serial link up to 921600 baud, which the 48 kB/s baseband needs. The radio answers `COMMAND_BAUD_ACK` (`0x22`) at the old rate, then switches.
+* With an SA818 running OpenRTX sa8x8-fw, `COMMAND_HOST_MODULE_REG` (`0x23`) and `COMMAND_HOST_MODULE_RAW` (`0x24`) give bring-up access to the module; they are answered with `COMMAND_MODULE_REG` and `COMMAND_MODULE_RAW`.
+* On USB, `COMMAND_HELLO` is followed by `COMMAND_OPENRTX_VERSION` (`0x25`) with the revision of these additions.
+
 ### v2.1.0.1 (FW: 19)
 
 * Firmware disables BLE KISS advertising and rejects new BLE connections once a USB host starts talking. USB takes precedence over BLE; switching back to BLE requires a power cycle (unplug/replug), consistent with the one-active-radio policy. Developer builds can compile with `-DKV4P_ALLOW_BLE_WITH_USB=1` to keep BLE enabled alongside USB (see `microcontroller-src/README.md`).
@@ -114,6 +123,11 @@ Audio command ID `0x07` was used by the historical Opus voice stream. Current fi
 | `0x0D`       | `COMMAND_HOST_DESIRED_STATE` | Desired radio/control state snapshot                     |
 | `0x0E`       | `COMMAND_HOST_TX_DIGITAL` | Receive one 7-byte Codec2 1300 frame for FreeDV 2400B    |
 | `0x0F`       | `COMMAND_HOST_TX_AX25` | Queue an AX.25 job with temporary TX configuration |
+| `0x20`       | `COMMAND_HOST_BASEBAND_MODE` | OpenRTX: `uint8 enable`, switch raw baseband mode on USB |
+| `0x21`       | `COMMAND_HOST_TX_BASEBAND` | OpenRTX: TX baseband, int16 LE samples at 24 kHz (flow-controlled) |
+| `0x22`       | `COMMAND_HOST_SET_BAUD` | OpenRTX: `uint32 LE` USB serial baud rate, 115200 to 921600 |
+| `0x23`       | `COMMAND_HOST_MODULE_REG` | OpenRTX: `uint8 write, uint8 reg, uint16 LE value`, AT1846S register of an sa8x8-fw module |
+| `0x24`       | `COMMAND_HOST_MODULE_RAW` | OpenRTX: `uint32 LE baud`, command text sent to the module; bring-up only, POKE is refused |
 
 `COMMAND_HOST_TX_AX25` payload is packed as `float freqTx`, `uint8 bw`, `uint8 ctcssTx`, then
 the AX.25 bytes. Before CSMA, firmware temporarily tunes both RX and TX to the target frequency,
@@ -144,6 +158,11 @@ Audio command ID `0x07` was used by the historical Opus voice stream. Current fi
 | `0x09`       | `COMMAND_WINDOW_UPDATE` | Updates available receive window            |
 | `0x0B`       | `COMMAND_DEVICE_STATE`  | Applied radio/control state snapshot         |
 | `0x0E`       | `COMMAND_RX_DIGITAL`    | Sends one demodulated 7-byte Codec2 1300 frame |
+| `0x20`       | `COMMAND_RX_BASEBAND`   | OpenRTX: `uint16 sequence`, then int16 LE samples at 24 kHz |
+| `0x22`       | `COMMAND_BAUD_ACK`      | OpenRTX: `uint32 LE` baud rate, `uint8` module firmware (0 factory, 1 sa8x8-fw); sent at the old rate |
+| `0x23`       | `COMMAND_MODULE_REG`    | OpenRTX: `uint8 reg, uint16 LE value, uint8 ok` |
+| `0x24`       | `COMMAND_MODULE_RAW`    | OpenRTX: what the module answered |
+| `0x25`       | `COMMAND_OPENRTX_VERSION` | OpenRTX: `uint16 LE` revision of the OpenRTX additions, after `COMMAND_HELLO` on USB |
 
 ## Command Parameters
 
@@ -168,6 +187,7 @@ typedef struct version Version;
 #define FEATURE_HAS_FREEDV_2400B (1 << 3)
 #define FEATURE_HAS_NVS_STATUS (1 << 5)
 #define FEATURE_NVS_MISSING    (1 << 6)
+#define FEATURE_HAS_BASEBAND   (1 << 7) // OpenRTX build, see COMMAND_OPENRTX_VERSION
 
 struct hello {
   Version     version;
