@@ -72,6 +72,7 @@ enum SndCommand {
   COMMAND_BAUD_ACK       = 0x22, // [uint32 LE baud rate, uint8 module firmware 0 stock 1 sa8x8-fw], sent at the old rate
   COMMAND_MODULE_REG     = 0x23, // [uint8 reg, uint16 LE value, uint8 ok], answer to COMMAND_HOST_MODULE_REG
   COMMAND_MODULE_RAW     = 0x24, // [reply bytes of the module], answer to COMMAND_HOST_MODULE_RAW
+  COMMAND_OPENRTX_VERSION = 0x25, // [uint16 LE revision of the OpenRTX additions], follows COMMAND_HELLO on USB
 };
 
 // COMMAND_HELLO parameters: Version + initial DeviceState + device name
@@ -91,7 +92,7 @@ REQUIRE_TRIVIALLY_COPYABLE(Version);
 #define FEATURE_HAS_FREEDV_2400B (1 << 3)
 #define FEATURE_HAS_NVS_STATUS (1 << 5)
 #define FEATURE_NVS_MISSING    (1 << 6)
-#define FEATURE_HAS_BASEBAND   (1 << 7)
+#define FEATURE_HAS_BASEBAND   (1 << 7) // OpenRTX firmware, see COMMAND_OPENRTX_VERSION
 
 inline uint8_t nvsStatusFeatureBits(bool nvsMissing) {
   return FEATURE_HAS_NVS_STATUS | (nvsMissing ? FEATURE_NVS_MISSING : 0);
@@ -390,6 +391,13 @@ void inline sendHello(Stream &out, uint16_t ver, char radioModuleStatus, size_t 
 
 void inline sendHello(ProtocolSession &session, uint16_t ver, char radioModuleStatus, RfModuleType rfModuleType, float minRadioFreq, float maxRadioFreq, uint8_t features, const DeviceState &deviceState, const char *name) {
   sendHello(*session.stream, ver, radioModuleStatus, session.windowSize, rfModuleType, minRadioFreq, maxRadioFreq, features, deviceState, name);
+}
+
+// The kv4p app accepts one exact FIRMWARE_VER, so the OpenRTX additions carry
+// their own revision in a frame the kv4p app ignores.
+void inline sendOpenRtxVersion(Stream &out, uint16_t revision) {
+  uint8_t payload[] = {(uint8_t)(revision & 0xFF), (uint8_t)(revision >> 8)};
+  sendKv4pVendorFrame(out, COMMAND_OPENRTX_VERSION, payload, sizeof(payload));
 }
 
 void inline sendDeviceState(Stream &out, const DeviceState &state) {

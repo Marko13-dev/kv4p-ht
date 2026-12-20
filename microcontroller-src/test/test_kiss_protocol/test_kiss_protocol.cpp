@@ -554,6 +554,20 @@ void test_send_hello_truncates_long_device_name() {
                           stream.written()[headerLen + sizeof(Hello)]);
 }
 
+void test_send_openrtx_version_is_a_vendor_frame() {
+  FakeStream stream;
+  const uint8_t expected[] = {
+    KISS_FEND, KISS_CMD_SETHARDWARE,
+    'K', 'V', '4', 'P', KV4P_PROTOCOL_VERSION, COMMAND_OPENRTX_VERSION,
+    0x02, 0x01, KISS_FEND
+  };
+
+  sendOpenRtxVersion(stream, 0x0102);
+
+  TEST_ASSERT_EQUAL(sizeof(expected), stream.writtenLen());
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, stream.written(), sizeof(expected));
+}
+
 void test_send_audio_routes_only_to_rx_audio_open_sessions() {
   FakeStream usb;
   FakeStream secondary;
@@ -659,6 +673,7 @@ static int runKissProtocolTests() {
   RUN_TEST(test_nvs_status_feature_bits_report_presence_and_missing_state);
   RUN_TEST(test_send_hello_appends_length_prefixed_device_name);
   RUN_TEST(test_send_hello_truncates_long_device_name);
+  RUN_TEST(test_send_openrtx_version_is_a_vendor_frame);
   RUN_TEST(test_send_audio_routes_only_to_rx_audio_open_sessions);
   RUN_TEST(test_global_freedv_mode_selects_digital_routing);
   RUN_TEST(test_parser_ack_is_written_to_input_stream);

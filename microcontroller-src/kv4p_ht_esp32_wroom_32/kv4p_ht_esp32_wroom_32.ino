@@ -34,7 +34,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "utils.h"
 #include "board.h"
 
+// kv4p-ht protocol version: the kv4p app accepts exactly this number.
 const uint16_t FIRMWARE_VER = 19;
+// Revision of the OpenRTX additions, sent in COMMAND_OPENRTX_VERSION. Raise it
+// with every change the OpenRTX app depends on.
+const uint16_t OPENRTX_REVISION = 1;
 
 // Production firmware disables BLE KISS once a USB host starts talking (USB
 // takes precedence over BLE). Developer builds can keep BLE enabled alongside
@@ -448,6 +452,8 @@ void setup() {
     Serial.println(deviceName);
   }
   sendHello(protocolUsbSession, FIRMWARE_VER, radioModuleStatus, hw.rfModuleType, moduleMinRadioFreq(), moduleMaxRadioFreq(), getFirmwareFeatures(), currentDeviceState(protocolUsbSession.flags), deviceName);
+  // Baseband is only offered over USB, so only USB learns the OpenRTX revision.
+  sendOpenRtxVersion(*protocolUsbSession.stream, OPENRTX_REVISION);
   _LOGI("Setup is finished");
 }
 
