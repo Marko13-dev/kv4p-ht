@@ -59,6 +59,13 @@ public:
   virtual int read() = 0;
   virtual int peek() = 0;
   virtual void flush() {}
+  virtual size_t readBytes(uint8_t *buffer, size_t length) {
+    size_t n = 0;
+    while (n < length && available() > 0) {
+      buffer[n++] = (uint8_t)read();
+    }
+    return n;
+  }
 };
 
 class NativeSerial : public Stream {

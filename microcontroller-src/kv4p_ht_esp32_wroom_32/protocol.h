@@ -453,15 +453,21 @@ public:
     if (_session.stream == nullptr) {
       return;
     }
+    // One read() per byte costs about 15 us on the ESP32, too slow for the
+    // 48 kB/s of baseband TX; HardwareSerial::readBytes copies in one go.
     Stream &serial = *_session.stream;
-    while (serial.available() > 0) {
-      uint8_t b = serial.read();
-      if (processByte(b)) {
-        return;
-      }
+    int avail = serial.available();
+    if (avail <= 0) {
+      return;
+    }
+    size_t want = ((size_t)avail < sizeof(_readBuf)) ? (size_t)avail : sizeof(_readBuf);
+    size_t n = serial.readBytes(_readBuf, want);
+    for (size_t i = 0; i < n; i++) {
+      processByte(_readBuf[i]);
     }
   }
 private:
+  uint8_t _readBuf[1024];
   ProtocolSession &_session;
   CommandCallback _callback;
   Ax25Callback _ax25Callback;
