@@ -48,6 +48,9 @@ enum RcvCommand {
   COMMAND_HOST_DESIRED_STATE = 0x0D, // [COMMAND_HOST_DESIRED_STATE(HostDesiredState)]
   COMMAND_HOST_TX_DIGITAL = 0x0E, // [COMMAND_HOST_TX_DIGITAL(7-byte Codec2 1300 frame)]
   COMMAND_HOST_TX_AX25 = 0x0F, // [float freqTx, uint8 bw, uint8 ctcssTx, AX.25 bytes]
+  COMMAND_HOST_BASEBAND_MODE = 0x20, // [uint8 enable]
+  COMMAND_HOST_TX_BASEBAND = 0x21, // [int16 LE samples at BASEBAND_SAMPLE_RATE]
+  COMMAND_HOST_SET_BAUD = 0x22, // [uint32 LE USB serial baud rate]
 };
 
 // Outgoing commands (ESP32 -> Android)
@@ -63,6 +66,8 @@ enum SndCommand {
   COMMAND_WINDOW_UPDATE  = 0x09,
   COMMAND_DEVICE_STATE   = 0x0B, // [COMMAND_DEVICE_STATE(DeviceState)]
   COMMAND_RX_DIGITAL     = 0x0E, // [COMMAND_RX_DIGITAL(7-byte Codec2 1300 frame)]
+  COMMAND_RX_BASEBAND    = 0x20, // [uint16 sequence, int16 LE samples at BASEBAND_SAMPLE_RATE]
+  COMMAND_BAUD_ACK       = 0x22, // [uint32 LE baud rate], sent at the old rate
 };
 
 // COMMAND_HELLO parameters: Version + initial DeviceState + device name
@@ -82,6 +87,7 @@ REQUIRE_TRIVIALLY_COPYABLE(Version);
 #define FEATURE_HAS_FREEDV_2400B (1 << 3)
 #define FEATURE_HAS_NVS_STATUS (1 << 5)
 #define FEATURE_NVS_MISSING    (1 << 6)
+#define FEATURE_HAS_BASEBAND   (1 << 7)
 
 inline uint8_t nvsStatusFeatureBits(bool nvsMissing) {
   return FEATURE_HAS_NVS_STATUS | (nvsMissing ? FEATURE_NVS_MISSING : 0);
@@ -396,8 +402,15 @@ void inline sendDeviceState(const DeviceState &state) {
   }
 }
 
+// Baseband is only offered over USB: BLE and classic Bluetooth are too slow.
+void inline sendBaseband(const uint8_t *data, size_t len) {
+  if (protocolSessionConnected(protocolUsbSession)) {
+    sendKv4pVendorFrame(*protocolUsbSession.stream, COMMAND_RX_BASEBAND, data, len);
+  }
+}
+
 void inline sendAudio(const uint8_t *data, size_t len) {
-  if (freeDv2400bEnabled()) return;
+  if (freeDv2400bEnabled() || basebandEnabled()) return;
   if (protocolSessionConnected(protocolUsbSession) && (protocolUsbSession.flags & HOST_STATE_RX_AUDIO_OPEN)) {
     sendKv4pVendorFrame(*protocolUsbSession.stream, COMMAND_RX_AUDIO, data, len);
   }

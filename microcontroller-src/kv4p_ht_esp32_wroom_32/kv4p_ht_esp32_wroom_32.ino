@@ -48,6 +48,9 @@ const uint16_t FIRMWARE_VER = 19;
 const uint32_t RSSI_REPORT_INTERVAL_MS = 100;
 const uint32_t DEVICE_STATE_REPORT_INTERVAL_MS = 500;
 const uint16_t USB_BUFFER_SIZE = 1024*2;
+// The flow control window must cover the USB round trip at the 48 kB/s of
+// baseband TX, or the I2S output underruns and a backlog builds up.
+const uint16_t USB_RX_BUFFER_SIZE = 1024*8;
 const uint16_t BLE_KISS_WINDOW_SIZE = 4096;
 
 using Kv4pBleKissStream = BluedroidBleKissGattStream<4096, 512, 32>;
@@ -199,6 +202,7 @@ uint8_t getFirmwareFeatures() {
     | (hw.features.hasPhysPTT ? FEATURE_HAS_PHY_PTT : 0)
     | FEATURE_HAS_ESP32_AFSK
     | FEATURE_HAS_FREEDV_2400B
+    | FEATURE_HAS_BASEBAND
     | nvsStatusFeatureBits(hwConfigMissingAtBoot);
 }
 
@@ -216,6 +220,13 @@ bool txAllowedByHost() {
 
 bool freeDv2400bEnabled() {
   return desiredState.flags & HOST_STATE_FREEDV_2400B;
+}
+
+// Set by the USB host only; not persisted, so a power cycle returns to ADPCM.
+bool basebandMode = false;
+
+bool basebandEnabled() {
+  return basebandMode;
 }
 
 uint16_t deviceStateFlags(uint16_t sessionFlags) {
@@ -392,10 +403,10 @@ void setup() {
   boardSetup();
   loadPersistedRadioState();
   // Communication with Android via USB cable
-  Serial.setRxBufferSize(USB_BUFFER_SIZE);
+  Serial.setRxBufferSize(USB_RX_BUFFER_SIZE);
   Serial.setTxBufferSize(USB_BUFFER_SIZE);
-  protocolUsbSession.windowSize = USB_BUFFER_SIZE;
-  Serial.begin(115200);
+  protocolUsbSession.windowSize = USB_RX_BUFFER_SIZE;
+  Serial.begin(USB_SERIAL_BAUD);
   Serial.println();
   Serial.println("===== kv4p serial output =====");
   Serial.println("This port will emit binary data using the kv4p protocol.");
@@ -478,9 +489,32 @@ void initRadio(bool isHigh) {
 void handleCommands(ProtocolSession &session, RcvCommand command, uint8_t *params, size_t param_len) {
   switch (command) {
     case COMMAND_HOST_TX_AUDIO:
-      if (mode == MODE_TX && !freeDv2400bEnabled()) {
+      if (mode == MODE_TX && !freeDv2400bEnabled() && !basebandEnabled()) {
         processTxAudio(params, param_len);
         esp_task_wdt_reset();
+      }
+      break;
+    case COMMAND_HOST_BASEBAND_MODE:
+      if (param_len == 1 && &session == &protocolUsbSession) {
+        basebandMode = params[0] != 0;
+        markDeviceStateDirty();
+      }
+      break;
+    case COMMAND_HOST_TX_BASEBAND:
+      if (mode == MODE_TX && basebandEnabled()) {
+        processTxBaseband(params, param_len);
+      }
+      break;
+    case COMMAND_HOST_SET_BAUD:
+      if (param_len == sizeof(uint32_t) && &session == &protocolUsbSession) {
+        uint32_t baud;
+        memcpy(&baud, params, sizeof(baud));
+        if (baud >= USB_SERIAL_BAUD && baud <= BASEBAND_SERIAL_BAUD) {
+          // The host switches on the acknowledge, which still goes out at the old rate.
+          sendKv4pVendorFrame(*session.stream, COMMAND_BAUD_ACK, params, sizeof(uint32_t));
+          Serial.flush();
+          Serial.updateBaudRate(baud);
+        }
       }
       break;
     case COMMAND_HOST_TX_DIGITAL:

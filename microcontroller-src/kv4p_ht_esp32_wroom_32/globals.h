@@ -36,6 +36,14 @@ enum RfModuleType : uint8_t {
 #define AUDIO_RESAMPLE_RATIO 3
 #define AUDIO_DSP_ALIGN16 __attribute__((aligned(16)))
 
+// OpenRTX baseband mode: raw 16-bit samples at half the hardware rate. 24 kHz
+// mono is 48 kB/s, which needs a faster USB serial link than kv4p's 115200.
+// The radio starts at the stock speed and switches when the host asks.
+#define USB_SERIAL_BAUD 115200
+#define BASEBAND_SERIAL_BAUD 921600
+#define BASEBAND_SAMPLE_RATE (AUDIO_SAMPLE_RATE / 2)
+#define BASEBAND_FRAME_SAMPLES 240
+
 static constexpr uint16_t TX_AUDIO_TIMEOUT_FRAMES = 100;
 static constexpr uint32_t TX_AUDIO_TIMEOUT_MS =
   (uint32_t)TX_AUDIO_TIMEOUT_FRAMES * AUDIO_FRAME_SAMPLES_WIRE * 1000 / AUDIO_WIRE_SAMPLE_RATE;
@@ -124,6 +132,7 @@ Mode rxIdleMode();
 void sendCurrentDeviceState();
 void markDeviceStateDirty();
 bool freeDv2400bEnabled();
+bool basebandEnabled();
 
 struct [[gnu::packed]] RGBColor {
   uint8_t red;

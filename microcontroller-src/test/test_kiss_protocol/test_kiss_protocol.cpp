@@ -24,6 +24,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 static bool freeDvEnabledForTest = false;
 bool freeDv2400bEnabled() { return freeDvEnabledForTest; }
+bool basebandEnabled() { return false; }
+
+static_assert(COMMAND_HOST_BASEBAND_MODE == 0x20, "Baseband mode command id must match Android");
+static_assert(COMMAND_HOST_TX_BASEBAND == 0x21, "Host TX baseband command id must match Android");
+static_assert(COMMAND_RX_BASEBAND == 0x20, "RX baseband command id must match Android");
 
 static_assert(sizeof(HostDesiredState) == 22, "HostDesiredState wire size must match Android");
 static_assert(sizeof(DeviceState) == 26, "DeviceState wire size must match Android");

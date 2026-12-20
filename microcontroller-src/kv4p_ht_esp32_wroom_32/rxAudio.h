@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "protocol.h"
 #include "debug.h"
 #include "dsp/audioResampler.h"
+#include "dsp/halfband.h"
 #include "dsp/softSquelchEffect.h"
 #include "freeDvSquelch.h"
 
@@ -119,7 +120,8 @@ class FreeDvTapEffect : public AudioEffect {
 public:
   FreeDvTapEffect *clone() override { return new FreeDvTapEffect(*this); }
   effect_t process(effect_t input) {
-    if (active()) {
+    // In baseband mode the host demodulates; spare the CPU for the stream.
+    if (active() && !basebandEnabled()) {
       samples[sampleCount++] = (int16_t)input;
       if (sampleCount == BUFFER_SAMPLES) {
         freeDvRx.processSamples(samples, sampleCount);
@@ -145,6 +147,45 @@ private:
   size_t sampleCount = 0;
 };
 
+// Taps the unfiltered, unsquelched stream so the host demodulator sees the
+// SA818 discriminator output as flat as the module delivers it.
+class BasebandTapEffect : public AudioEffect {
+public:
+  BasebandTapEffect *clone() override {
+    return new BasebandTapEffect(*this);
+  }
+
+  effect_t process(effect_t input) {
+    if (active() && basebandEnabled() && mode != MODE_TX) {
+      int16_t out;
+      if (decimator.process((int16_t)input, &out)) {
+        frame.samples[sampleCount++] = out;
+        if (sampleCount == BASEBAND_FRAME_SAMPLES) {
+          sendBaseband((const uint8_t *)&frame, sizeof(frame));
+          frame.sequence++;
+          sampleCount = 0;
+        }
+      }
+    }
+    return input;
+  }
+
+  void flush() {
+    sampleCount = 0;
+    decimator.reset();
+  }
+
+private:
+  // The sequence number lets the host replace lost frames with silence of the
+  // same length, so the demodulator keeps symbol timing.
+  struct [[gnu::packed]] {
+    uint16_t sequence;
+    int16_t samples[BASEBAND_FRAME_SAMPLES];
+  } frame = {};
+  HalfbandDecimator decimator;
+  size_t sampleCount = 0;
+};
+
 class AfskTapEffect : public AudioEffect {
 public:
   AfskTapEffect *clone() override {
@@ -152,7 +193,7 @@ public:
   }
 
   effect_t process(effect_t input) {
-    if (active()) {
+    if (active() && !basebandEnabled()) {
       samples[sampleCount++] = (int16_t)input;
       if (sampleCount >= AFSK_TAP_BUFFER_SAMPLES) {
         afskDemod.processSamples(samples, sampleCount);
@@ -198,6 +239,7 @@ Boost gain(16.0);
 DCOffsetRemover dcOffsetRemover(DECAY_TIME, AUDIO_SAMPLE_RATE);
 AfskTapEffect afskTapEffect;
 FreeDvTapEffect freeDvTapEffect;
+BasebandTapEffect basebandTapEffect;
 SoftSquelchEffect softSquelchEffect(AUDIO_SAMPLE_RATE, ZCR_DECAY_TIME, SQ_CLOSE_DELAY);
 
 inline void injectADCBias() {
@@ -232,6 +274,8 @@ void initI2SRx() {
   effects.addEffect(afskTapEffect);
   freeDvTapEffect.setActive(true);
   effects.addEffect(freeDvTapEffect);
+  basebandTapEffect.setActive(true);
+  effects.addEffect(basebandTapEffect);
   effects.addEffect(softSquelchEffect);
   effects.addEffect(mute);
   effects.begin(rxInfo);
@@ -247,6 +291,7 @@ void endI2SRx() {
   if (rxStreamConfigured) {
     afskTapEffect.flush();
     freeDvTapEffect.flush();
+    basebandTapEffect.flush();
     rxOut.end();
     effects.end();
     in.end();

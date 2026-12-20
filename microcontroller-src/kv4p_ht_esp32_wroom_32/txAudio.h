@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "state.h"
 #include "utils.h"
 #include "dsp/audioResampler.h"
+#include "dsp/halfband.h"
 #include "dsp/voiceEmphasis.h"
 
 bool txStreamConfigured = false;
@@ -105,6 +106,9 @@ static void onFreeDvTxSamples(const int16_t *samples, size_t count) {
 FreeDv2400bModulator freeDvTx(onFreeDvTxSamples);
 int16_t freeDvTxScratch[256];
 
+HalfbandInterpolator txBasebandInterpolator;
+int16_t txBasebandScratch[2 * BASEBAND_FRAME_SAMPLES];
+
 void initI2STx() {  
   freeDvTx.setMagnitude(16383);
   auto config = out.defaultConfig(TX_MODE);
@@ -112,9 +116,11 @@ void initI2STx() {
   config.pin_data = hw.pins.pinAudioOut;
   config.pin_ws = 27;
   config.use_apll = true;
-  config.auto_clear = false;
+  // On underrun the DMA otherwise replays stale buffers, which corrupts M17.
+  config.auto_clear = basebandEnabled();
   config.signal_type = PDM;
   out.begin(config);
+  txBasebandInterpolator.reset();
   txUpsample.begin();
   txVoicePreEmphasisEffect.configure();
   txVoiceEffects.clear();
@@ -178,6 +184,20 @@ void processTxDigital(uint8_t *src, size_t len) {
     return;
   }
   updateTxAudioLevel(1.0f);
+}
+
+void processTxBaseband(const uint8_t *src, size_t len) {
+  if (!src || !txStreamConfigured) return;
+  size_t count = len / sizeof(int16_t);
+  if (count > BASEBAND_FRAME_SAMPLES) count = BASEBAND_FRAME_SAMPLES;
+  txWatchDog.onFrame(millis());
+  for (size_t i = 0; i < count; i++) {
+    int16_t s = (int16_t)(src[2 * i] | (src[2 * i + 1] << 8));
+    txBasebandInterpolator.process(s, &txBasebandScratch[2 * i]);
+  }
+  out.write((const uint8_t *)txBasebandScratch, 2 * count * sizeof(int16_t));
+  updateTxAudioLevel(1.0f);
+  esp_task_wdt_reset();
 }
 
 void releaseHostPtt() {
