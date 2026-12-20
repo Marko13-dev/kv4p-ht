@@ -300,7 +300,7 @@ void endI2SRx() {
 }
   
 void rxAudioLoop() {
-  softSquelchEffect.setHardwareSquelched(digitalRead(hw.pins.pinSq) == HIGH);
+  softSquelchEffect.setHardwareSquelched(radioModuleHasHardwareSquelch() && digitalRead(hw.pins.pinSq) == HIGH);
   if (mode == MODE_RX || mode == MODE_STOPPED) {
     mute.setActive(squelched && !protocolAnySessionFlag(HOST_STATE_SQ_OPEN_OVERRIDE));
     rxCopier.copy();

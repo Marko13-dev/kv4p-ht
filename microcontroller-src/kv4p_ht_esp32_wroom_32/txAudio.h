@@ -116,6 +116,9 @@ static constexpr float STOCK_TX_SHELF_HZ = 20.0f;
 TxLowFrequencyCompensation txStockCompensation(
   STOCK_TX_POLES_HZ, TX_STAGES(STOCK_TX_POLES_HZ), STOCK_TX_SHELF_HZ,
   BASEBAND_SAMPLE_RATE);
+TxLowFrequencyCompensation txSa8x8Compensation(
+  SA8X8_TX_POLES_HZ, TX_STAGES(SA8X8_TX_POLES_HZ), SA8X8_TX_SHELF_HZ,
+  BASEBAND_SAMPLE_RATE);
 int16_t txBasebandScratch[2 * BASEBAND_FRAME_SAMPLES];
 
 void initI2STx() {  
@@ -131,6 +134,7 @@ void initI2STx() {
   out.begin(config);
   txBasebandInterpolator.reset();
   txStockCompensation.reset();
+  txSa8x8Compensation.reset();
   txUpsample.begin();
   txVoicePreEmphasisEffect.configure();
   txVoiceEffects.clear();
@@ -203,7 +207,12 @@ void processTxBaseband(const uint8_t *src, size_t len) {
   txWatchDog.onFrame(millis());
   for (size_t i = 0; i < count; i++) {
     float y = (float)(int16_t)(src[2 * i] | (src[2 * i + 1] << 8));
-    y = txStockCompensation.process(y);
+    if (radioModuleFw == RADIO_FW_SA8X8) {
+      y = txSa8x8Compensation.process(y);
+      y *= KV4P_SA8X8_TX_BASEBAND_GAIN_PERMILLE / 1000.0f;
+    } else {
+      y = txStockCompensation.process(y);
+    }
     int16_t s = (int16_t)constrain(lroundf(y), -32768L, 32767L);
     txBasebandInterpolator.process(s, &txBasebandScratch[2 * i]);
   }

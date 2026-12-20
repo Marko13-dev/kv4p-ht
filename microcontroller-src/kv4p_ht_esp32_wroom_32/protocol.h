@@ -51,6 +51,8 @@ enum RcvCommand {
   COMMAND_HOST_BASEBAND_MODE = 0x20, // [uint8 enable]
   COMMAND_HOST_TX_BASEBAND = 0x21, // [int16 LE samples at BASEBAND_SAMPLE_RATE]
   COMMAND_HOST_SET_BAUD = 0x22, // [uint32 LE USB serial baud rate]
+  COMMAND_HOST_MODULE_REG = 0x23, // [uint8 write, uint8 reg, uint16 LE value], sa8x8-fw modules only
+  COMMAND_HOST_MODULE_RAW = 0x24, // [uint32 LE baud, command text], bring-up only, POKE is refused
 };
 
 // Outgoing commands (ESP32 -> Android)
@@ -67,7 +69,9 @@ enum SndCommand {
   COMMAND_DEVICE_STATE   = 0x0B, // [COMMAND_DEVICE_STATE(DeviceState)]
   COMMAND_RX_DIGITAL     = 0x0E, // [COMMAND_RX_DIGITAL(7-byte Codec2 1300 frame)]
   COMMAND_RX_BASEBAND    = 0x20, // [uint16 sequence, int16 LE samples at BASEBAND_SAMPLE_RATE]
-  COMMAND_BAUD_ACK       = 0x22, // [uint32 LE baud rate], sent at the old rate
+  COMMAND_BAUD_ACK       = 0x22, // [uint32 LE baud rate, uint8 module firmware 0 stock 1 sa8x8-fw], sent at the old rate
+  COMMAND_MODULE_REG     = 0x23, // [uint8 reg, uint16 LE value, uint8 ok], answer to COMMAND_HOST_MODULE_REG
+  COMMAND_MODULE_RAW     = 0x24, // [reply bytes of the module], answer to COMMAND_HOST_MODULE_RAW
 };
 
 // COMMAND_HELLO parameters: Version + initial DeviceState + device name

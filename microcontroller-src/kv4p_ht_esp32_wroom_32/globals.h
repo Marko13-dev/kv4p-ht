@@ -44,6 +44,9 @@ enum RfModuleType : uint8_t {
 #define BASEBAND_SAMPLE_RATE (AUDIO_SAMPLE_RATE / 2)
 #define BASEBAND_FRAME_SAMPLES 240
 
+// The SA818 answers a filter command later than the DRA818 library waits.
+static constexpr uint32_t RADIO_FILTER_SETTLE_MS = 50;
+
 static constexpr uint16_t TX_AUDIO_TIMEOUT_FRAMES = 100;
 static constexpr uint32_t TX_AUDIO_TIMEOUT_MS =
   (uint32_t)TX_AUDIO_TIMEOUT_FRAMES * AUDIO_FRAME_SAMPLES_WIRE * 1000 / AUDIO_WIRE_SAMPLE_RATE;

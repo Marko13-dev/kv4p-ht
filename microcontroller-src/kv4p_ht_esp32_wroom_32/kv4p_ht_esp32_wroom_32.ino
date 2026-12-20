@@ -18,10 +18,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <Arduino.h>
 #include <BluetoothSerial.h>
-#include <DRA818.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include "globals.h"
+#include "radioModule.h"
 #include "debug.h"
 #include "BluedroidBleKissGattStream.h"
 #include "led.h"
@@ -70,9 +70,6 @@ Kv4pBleKissStream::Config bleKissConfig() {
   return cfg;
 }
 
-DRA818 sa818_vhf(&Serial2, SA818_VHF);
-DRA818 sa818_uhf(&Serial2, SA818_UHF);
-DRA818 &sa818 = sa818_vhf;
 BluetoothSerial SerialBT;
 Kv4pBleKissStream bleKissStream(bleKissConfig());
 bool bluetoothStarted = false;
@@ -311,18 +308,9 @@ bool radioConfigChanged() {
     || appliedState.memoryId != desiredState.memoryId;
 }
 
-void drainRadioSerial() {
-  while (Serial2.available()) {
-    Serial2.read();
-  }
-}
-
 void reconcileDesiredState(bool sendReport = true) {
   lastDeviceStateError = DEVICE_STATE_ERROR_NONE;
-  bool wantHigh = desiredState.flags & HOST_STATE_HIGH_POWER;
-  if (hw.features.hasHL) {
-    digitalWrite(hw.pins.pinHl, wantHigh ? LOW : HIGH);
-  }
+  radioModuleSetHighPower((desiredState.flags & HOST_STATE_HIGH_POWER) != 0);
   rssiOn = desiredState.flags & HOST_STATE_RSSI_ENABLED;
 
   uint16_t filterFlags = desiredFilterFlags();
@@ -336,11 +324,11 @@ void reconcileDesiredState(bool sendReport = true) {
   }
 
   if ((desiredState.flags & HOST_STATE_RADIO_CONFIG_VALID) && radioConfigChanged()) {
-    drainRadioSerial();
-    while (!sa818.group(desiredState.bw, desiredState.freq_tx, desiredState.freq_rx, desiredState.ctcss_tx, 0, 0)) {
+    while (!radioModuleSetChannel(desiredState.bw, desiredState.freq_tx, desiredState.freq_rx, desiredState.ctcss_tx)) {
       lastDeviceStateError = DEVICE_STATE_ERROR_RADIO_CONFIG_FAILED;
       esp_task_wdt_reset();
     }
+    radioModuleApplyFilters();
     appliedState.bw = desiredState.bw;
     appliedState.freq_tx = desiredState.freq_tx;
     appliedState.freq_rx = desiredState.freq_rx;
@@ -379,12 +367,14 @@ void setMode(Mode newMode) {
     case MODE_STOPPED:
       _LOGI("MODE_STOPPED");
       digitalWrite(hw.pins.pinPtt, HIGH);
+      radioModuleFinishTx();
       endI2STx();
       initI2SRx();
     break;
     case MODE_RX:
       _LOGI("MODE_RX");
       digitalWrite(hw.pins.pinPtt, HIGH);
+      radioModuleFinishTx();
       endI2STx();
       initI2SRx();
     break;
@@ -392,6 +382,7 @@ void setMode(Mode newMode) {
       _LOGI("MODE_TX");
       txStartTime = millis();
       txWatchDog.reset(txStartTime);
+      radioModulePrepareTx();
       digitalWrite(hw.pins.pinPtt, LOW);
       endI2SRx();
       initI2STx();
@@ -440,10 +431,7 @@ void setup() {
   pinMode(hw.pins.pinPtt, OUTPUT);
   digitalWrite(hw.pins.pinPtt, HIGH);  // Rx
   pinMode(hw.pins.pinSq, INPUT);
-  if (hw.features.hasHL) {
-    pinMode(hw.pins.pinHl, OUTPUT);
-    digitalWrite(hw.pins.pinHl, LOW);  // High power
-  }
+  // The H/L pin is set up when the module firmware is known.
   // Communication with DRA818V radio module via GPIO pins
   Serial2.begin(9600, SERIAL_8N1, hw.pins.pinRfModuleRxd, hw.pins.pinRfModuleTxd);
   Serial2.setTimeout(10);  // Very short so we don't tie up rx audio while reading from radio module (responses are tiny so this is ok)
@@ -463,27 +451,7 @@ void setup() {
 }
 
 void initRadio(bool isHigh) {
-  if (hw.rfModuleType == RF_SA818_UHF) {
-    sa818 = sa818_uhf;
-  } else {
-    sa818 = sa818_vhf;
-  }
-  if (hw.features.hasHL) {
-    digitalWrite(hw.pins.pinHl, isHigh ? LOW : HIGH);
-  }
-  radioModuleStatus = RADIO_MODULE_NOT_FOUND;
-  // The sa818.handshake() has 3 retries internally with 2 seconds between each attempt.
-  // We have 3 retries on top of that, so total wait time is up to 20 seconds.
-  // This should allow the radio module to power up and respond.
-  for (int i = 0; i < 3; i++) {
-    esp_task_wdt_reset();
-    if (sa818.handshake()) { //Check if radio responded to handshake attempt
-      radioModuleStatus = RADIO_MODULE_FOUND;
-      sa818.volume(hw.volume);
-      sa818.filters(false, false, false);
-      break;
-    }
-  }
+  radioModuleStatus = radioModuleDetect(isHigh) ? RADIO_MODULE_FOUND : RADIO_MODULE_NOT_FOUND;
 }
 
 void handleCommands(ProtocolSession &session, RcvCommand command, uint8_t *params, size_t param_len) {
@@ -497,6 +465,7 @@ void handleCommands(ProtocolSession &session, RcvCommand command, uint8_t *param
     case COMMAND_HOST_BASEBAND_MODE:
       if (param_len == 1 && &session == &protocolUsbSession) {
         basebandMode = params[0] != 0;
+        radioModuleBasebandChanged();
         markDeviceStateDirty();
       }
       break;
@@ -511,10 +480,31 @@ void handleCommands(ProtocolSession &session, RcvCommand command, uint8_t *param
         memcpy(&baud, params, sizeof(baud));
         if (baud >= USB_SERIAL_BAUD && baud <= BASEBAND_SERIAL_BAUD) {
           // The host switches on the acknowledge, which still goes out at the old rate.
-          sendKv4pVendorFrame(*session.stream, COMMAND_BAUD_ACK, params, sizeof(uint32_t));
+          // It also says which firmware the radio module runs.
+          uint8_t ack[sizeof(uint32_t) + 1];
+          memcpy(ack, params, sizeof(uint32_t));
+          ack[sizeof(uint32_t)] = radioModuleFw;
+          sendKv4pVendorFrame(*session.stream, COMMAND_BAUD_ACK, ack, sizeof(ack));
           Serial.flush();
           Serial.updateBaudRate(baud);
         }
+      }
+      break;
+    case COMMAND_HOST_MODULE_REG:
+      if (param_len == 4 && &session == &protocolUsbSession) {
+        uint16_t value = params[2] | (params[3] << 8);
+        uint8_t ok = radioModuleRegister(params[0] != 0, params[1], value);
+        uint8_t reply[] = {params[1], (uint8_t)(value & 0xFF), (uint8_t)(value >> 8), ok};
+        sendKv4pVendorFrame(*session.stream, COMMAND_MODULE_REG, reply, sizeof(reply));
+      }
+      break;
+    case COMMAND_HOST_MODULE_RAW:
+      if (param_len > sizeof(uint32_t) && &session == &protocolUsbSession) {
+        uint32_t baud;
+        memcpy(&baud, params, sizeof(baud));
+        uint8_t reply[128];
+        size_t count = radioModuleRaw(baud, params + sizeof(baud), param_len - sizeof(baud), reply, sizeof(reply));
+        sendKv4pVendorFrame(*session.stream, COMMAND_MODULE_RAW, reply, count);
       }
       break;
     case COMMAND_HOST_TX_DIGITAL:
@@ -585,10 +575,9 @@ void handleKissParameter(uint8_t command, uint8_t value) {
 }
 
 void prepareAx25TxOverrideChannel(const Ax25TxOverride &txOverride) {
-  drainRadioSerial();
   // Tune RX to the packet's target before carrier sense. The normal radio
   // configuration is deliberately marked stale so it is restored after TX.
-  while (!sa818.group(txOverride.bw, txOverride.freqTx, txOverride.freqTx, txOverride.ctcssTx, 0, 0)) {
+  while (!radioModuleSetChannel(txOverride.bw, txOverride.freqTx, txOverride.freqTx, txOverride.ctcssTx)) {
     lastDeviceStateError = DEVICE_STATE_ERROR_RADIO_CONFIG_FAILED;
     esp_task_wdt_reset();
   }
@@ -685,21 +674,10 @@ void rssiLoop() {
           markDeviceStateDirty();
         }
       } else if (mode == MODE_RX && !freeDv2400bEnabled()) {
-        // TODO fix the dra818 library's implementation of rssi(). Right now it just drops the
-        // return value from the module, and just tells us success/fail.
-        // int rssi = dra->rssi();
-        Serial2.println("RSSI?");
-        String rssiResponse = Serial2.readString();
-        if (rssiResponse.length() > 7) {
-          String rssiStr = rssiResponse.substring(5);
-          int rssiInt    = rssiStr.toInt();
-          if (rssiInt >= 0 && rssiInt <= 255) {
-            uint8_t rssi = (uint8_t)rssiInt;
-            if (latestRssi != rssi) {
-              latestRssi = rssi;
-              markDeviceStateDirty();
-            }
-          }
+        uint8_t rssi;
+        if (radioModuleReadRssi(rssi) && latestRssi != rssi) {
+          latestRssi = rssi;
+          markDeviceStateDirty();
         }
       }
     }
