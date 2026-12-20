@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "dsp/audioResampler.h"
 #include "dsp/halfband.h"
 #include "dsp/txLowFrequencyCompensation.h"
+#include "dsp/txPhaseCompensation.h"
 #include "dsp/voiceEmphasis.h"
 
 bool txStreamConfigured = false;
@@ -119,6 +120,8 @@ TxLowFrequencyCompensation txStockCompensation(
 TxLowFrequencyCompensation txSa8x8Compensation(
   SA8X8_TX_POLES_HZ, TX_STAGES(SA8X8_TX_POLES_HZ), SA8X8_TX_SHELF_HZ,
   BASEBAND_SAMPLE_RATE);
+TxPhaseCompensation txSa8x8PhaseCompensation(SA8X8_TX_PHASE_CORNER_HZ,
+                                             BASEBAND_SAMPLE_RATE);
 int16_t txBasebandScratch[2 * BASEBAND_FRAME_SAMPLES];
 
 void initI2STx() {  
@@ -135,6 +138,10 @@ void initI2STx() {
   txBasebandInterpolator.reset();
   txStockCompensation.reset();
   txSa8x8Compensation.reset();
+  if ((radioModuleFw == RADIO_FW_SA8X8) && basebandEnabled()
+      && !txSa8x8PhaseCompensation.begin()) {
+    _LOGE("No memory for the TX phase compensation");
+  }
   txUpsample.begin();
   txVoicePreEmphasisEffect.configure();
   txVoiceEffects.clear();
@@ -164,6 +171,7 @@ void endI2STx() {
     txVoiceEffects.end();
     txUpsample.end();
     out.end();
+    txSa8x8PhaseCompensation.end();
   }
   txStreamConfigured = false;
 }
@@ -210,6 +218,9 @@ void processTxBaseband(const uint8_t *src, size_t len) {
     if (radioModuleFw == RADIO_FW_SA8X8) {
       y = txSa8x8Compensation.process(y);
       y *= KV4P_SA8X8_TX_BASEBAND_GAIN_PERMILLE / 1000.0f;
+      if (txSa8x8PhaseCompensation.active()) {
+        y = txSa8x8PhaseCompensation.process(y);
+      }
     } else {
       y = txStockCompensation.process(y);
     }

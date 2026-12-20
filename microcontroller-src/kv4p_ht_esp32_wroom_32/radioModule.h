@@ -29,11 +29,15 @@
 // degrees from 20 to 300 Hz: -7.7 dB and +93 degrees at 100 Hz. M17 does not
 // decode through it. Bit 11 of 0x58, set in SA8X8_PROFILE_BASEBAND against
 // the key-up offset, adds a pole at 30.5 Hz. The shelves cancel all but the
-// lowest pole down to 30 Hz. Shelving lower boosts the low frequencies of real
+// lowest pole down to 30 Hz; the poles left there would still lead the phase
+// by 60 degrees at 100 Hz, which is enough to lose most frames, so an allpass
+// run backwards in time cancels that lead (corner fitted within 1.4 degrees
+// from 50 Hz to 2.4 kHz). Shelving lower boosts the low frequencies of real
 // M17 traffic, whose symbols are random, into clipping: down to 22 Hz, 13 of
 // 246 frames of random payload failed on air, none at 30 Hz.
 static constexpr float SA8X8_TX_POLES_HZ[] = {136.1f, 95.8f, 30.5f};
 static constexpr float SA8X8_TX_SHELF_HZ = 30.0f;
+static constexpr float SA8X8_TX_PHASE_CORNER_HZ = 60.5f;
 
 // The kv4p HT's SA818 receives on the programmed frequency but may transmit
 // off it, which the factory firmware probably trimmed per unit and sa8x8-fw
